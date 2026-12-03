@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Aldor">
+<title>Reinos de Aldor</title>
+<style>
+  :root { --gold:#e0ad4a; --ink:#f1e6cf; --panel:#2a2016; --edge:#6b4f25; color-scheme: dark; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#0d0b09; color:var(--ink); font-family:Georgia,"Palatino Linotype",serif; user-select:none; -webkit-user-select:none; }
+  canvas { display:block; touch-action:none; }
+  #hud { position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); left:calc(8px + env(safe-area-inset-left,0px)); width:210px; pointer-events:none; font-size:13px; text-shadow:0 1px 2px #000; }
+  .bar { height:12px; background:#0008; border:1px solid var(--edge); border-radius:6px; margin-top:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:50%; }
+  #hb i { background:#c0392b; } #mb i { background:#2e6fd0; } #xb i { background:var(--gold); height:100%; }
+  #xb { height:6px; }
+  #log { position:fixed; top:calc(8px + env(safe-area-inset-top,0px)); right:calc(8px + env(safe-area-inset-right,0px)); width:min(260px,45vw); text-align:right; font-size:12px; line-height:1.4; pointer-events:none; text-shadow:0 1px 2px #000; }
+  #dock { position:fixed; left:0; right:0; bottom:calc(10px + env(safe-area-inset-bottom,0px)); display:flex; justify-content:center; gap:8px; }
+  #dock button { width:58px; height:58px; border-radius:14px; border:2px solid var(--edge); background:var(--panel); color:var(--ink); font:inherit; font-size:11px; cursor:pointer; line-height:1.15; }
+  #dock button b { display:block; font-size:22px; font-weight:400; }
+  #dock button:active { background:#4a3720; }
+  button:focus-visible { outline:3px solid var(--gold); outline-offset:2px; }
+  #pn, #start { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:#000a; z-index:5; }
+  #pn[hidden], #start[hidden] { display:none; }
+  .card { background:var(--panel); border:2px solid var(--edge); border-radius:16px; padding:18px 20px; width:min(360px,92vw); max-height:88vh; overflow:auto; }
+  .card h2 { margin:0 0 10px; color:var(--gold); font-size:1.25rem; }
+  .row { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #ffffff14; }
+  .card button { background:#5a4020; color:var(--ink); border:1px solid var(--edge); border-radius:8px; padding:6px 12px; font:inherit; cursor:pointer; }
+  .card button:disabled { opacity:.35; cursor:default; }
+  .cls { display:block; width:100%; text-align:left; margin-top:10px; padding:12px 14px !important; }
+  .cls b { font-size:1.1rem; } .cls small { display:block; opacity:.75; margin-top:2px; }
+  .muted { opacity:.7; font-size:.85rem; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div id="nm"></div>
+  <div class="bar" id="hb"><i></i></div>
+  <div class="bar" id="mb"><i></i></div>
+  <div class="bar" id="xb"><i></i></div>
+</div>
+<div id="log"></div>
+
+<div id="dock">
+  <button type="button" onclick="skill()" aria-label="Habilidade"><b>🌀</b><span id="skn">1</span></button>
+  <button type="button" onclick="pot('h')" aria-label="Poção de vida"><b>❤️</b><span id="ph">2</span></button>
+  <button type="button" onclick="pot('m')" aria-label="Poção de mana"><b>💙</b><span id="pm">3</span></button>
+  <button type="button" onclick="panel('char')" aria-label="Personagem"><b>📜</b>Herói</button>
+  <button type="button" onclick="panel('shop')" aria-label="Loja"><b>🏪</b>Loja</button>
+</div>
+
+<div id="pn" hidden></div>
+
+<div id="start" hidden>
+  <div class="card">
+    <h2>Reinos de Aldor</h2>
+    <div>Escolha sua classe. Quanto mais longe da cidade, mais fortes são os monstros.</div>
+    <button class="cls" type="button" onclick="begin('guerreiro')"><b>⚔️ Guerreiro</b><small>Corpo a corpo, muita vida. Habilidade: Redemoinho</small></button>
+    <button class="cls" type="button" onclick="begin('mago')"><b>🧙 Mago</b><small>Longa distância, muito dano. Habilidade: Bola de Fogo</small></button>
+    <button class="cls" type="button" onclick="begin('arqueiro')"><b>🏹 Arqueiro</b><small>Rápido e preciso. Habilidade: Chuva de Flechas</small></button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d');
+let W, H, dpr;
+function resize(){ dpr = devicePixelRatio || 1; W = innerWidth; H = innerHeight; cv.width = W*dpr; cv.height = H*dpr; cv.style.width = W+'px'; cv.style.height = H+'px'; }
+addEventListener('resize', resize); resize();
+
+const C = 1500, TOWN = 170, RAD = 1480, SAVE = 'aldor-save-v1';
+const ST = ['Força','Agilidade','Vitalidade','Energia'];
+const CLS = {
+  guerreiro:{n:'Guerreiro', e:'⚔️', s:[28,20,25,10], r:48,  main:0, sk:'Redemoinho', w:'Espada', col:'#e8c46a'},
+  mago:{n:'Mago',          e:'🧙', s:[18,18,15,30], r:210, main:3, sk:'Bola de Fogo', w:'Cajado', col:'#ff8a3d'},
+  arqueiro:{n:'Arqueiro',  e:'🏹', s:[22,30,20,15], r:230, main:1, sk:'Chuva de Flechas', w:'Arco', col:'#7bd36b'}
+};
+const MON = [
+  {n:'Slime',e:'🟢',hp:30,atk:5,xp:12},   {n:'Goblin',e:'👺',hp:75,atk:11,xp:32},
+  {n:'Esqueleto',e:'💀',hp:160,atk:19,xp:75}, {n:'Ogro',e:'👹',hp:340,atk:32,xp:170},
+  {n:'Dragão',e:'🐉',hp:850,atk:55,xp:480}
+];
+const ZONE = ['#2d4426','#35422a','#3d3b2e','#432f28','#46252a'];
+const WADJ = ['Rústico','de Ferro','de Aço','Rúnico','Dracônico'];
+const AADJ = ['de Couro','de Malha','de Placas','Rúnica','Dracônica'];
+
+let P = null, mons = [], fx = [], keys = {}, target = null, dest = null, logs = [];
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const inTown = o => Math.hypot(o.x-C, o.y-C) < TOWN;
+const maxHp = () => 50 + P.s[2]*6 + P.lv*5;
+const maxMp = () => 20 + P.s[3]*4 + P.lv*2;
+const dmg = () => (P.s[CLS[P.cls].main]*0.6 + P.lv*1.5 + P.wpn) * (0.85 + Math.random()*0.3);
+const def = () => P.arm + P.s[1]*0.15;
+const spd = () => 150 + P.s[1]*0.8;
+const need = () => P.lv*P.lv*28 + 60;
+
+function say(t){ logs.push(t); if (logs.length > 6) logs.shift(); $('log').innerHTML = logs.join('<br>'); }
+function ft(x,y,t,col){ fx.push({k:'t', x, y, t:0.9, txt:t, col}); }
+
+function begin(c){
+  const s = CLS[c].s.slice();
+  P = {cls:c, lv:1, xp:0, pts:0, s, gold:50, hpp:3, mpp:2, wpn:0, wn:'Punhos', arm:0, an:'Roupas', x:C, y:C+70, hp:1, mp:1, atkT:0, skT:0};
+  P.hp = maxHp(); P.mp = maxMp();
+  $('start').hidden = true; $('skn').textContent = '1';
+  say('Bem-vindo a Aldor! Toque no chão para andar e em um monstro para atacar.');
+  save();
+}
+function save(){ if (!P) return; try { localStorage.setItem(SAVE, JSON.stringify(P)); } catch(e){} }
+function load(){ try { const d = localStorage.getItem(SAVE); if (d) { P = JSON.parse(d); return true; } } catch(e){} return false; }
+
+function spawnAll(){
+  for (let i = 0; i < 80; i++){
+    const a = Math.random()*6.283, d = TOWN + 90 + Math.sqrt(Math.random())*(RAD - TOWN - 120);
+    const t = Math.min(4, Math.floor((d - TOWN)/290)), b = MON[t];
+    const mx = C + Math.cos(a)*d, my = C + Math.sin(a)*d;
+    const mh = Math.round(b.hp*(0.9 + Math.random()*0.3));
+    mons.push({x:mx, y:my, hx:mx, hy:my, t, hp:mh, max:mh, dead:0, cd:0, agg:0});
+  }
+}
+const trees = []; (function(){ let s = 7; const r = () => (s = (s*16807) % 2147483647)/2147483647;
+  for (let i = 0; i < 170; i++){ const a = r()*6.283, d = TOWN + 60 + r()*(RAD - TOWN); trees.push({x:C+Math.cos(a)*d, y:C+Math.sin(a)*d, z:30 + r()*18}); } })();
+
+function gain(x){
+  P.xp += x;
+  while (P.xp >= need()){ P.xp -= need(); P.lv++; P.pts += 5; P.hp = maxHp(); P.mp = maxMp(); say('⭐ Nível '+P.lv+'! +5 pontos de atributo'); fx.push({k:'r', x:P.x, y:P.y, r:90, t:0.7, col:'#ffe27a'}); }
+}
+function kill(m){
+  const b = MON[m.t]; m.dead = 10; m.agg = 0;
+  gain(b.xp); const g = Math.round(b.atk*(1 + Math.random()*1.5)); P.gold += g;
+  say('+'+b.xp+' XP, +'+g+' ouro');
+  if (Math.random() < 0.18){ P.hpp++; say('❤️ Poção de vida'); }
+  if (Math.random() < 0.12){ P.mpp++; say('💙 Poção de mana'); }
+  if (Math.random() < 0.10 + m.t*0.03) drop(m.t);
+  if (target === m) target = null;
+}
+function drop(t){
+  const c = CLS[P.cls];
+  if (Math.random() < 0.5){
+    const v = Math.round(3 + t*6 + Math.random()*4);
+    if (v > P.wpn){ P.wpn = v; P.wn = c.w + ' ' + WADJ[t] + ' +' + v; say('⚔️ Equipou: '+P.wn); }
+    else { P.gold += v*3; say('Item fraco vendido por '+v*3+' ouro'); }
+  } else {
+    const v = Math.round(1 + t*3 + Math.random()*2);
+    if (v > P.arm){ P.arm = v; P.an = 'Armadura ' + AADJ[t] + ' +' + v; say('🛡️ Equipou: '+P.an); }
+    else { P.gold += v*3; say('Item fraco vendido por '+v*3+' ouro'); }
+  }
+}
+function hurt(m, d, crit){
+  m.hp -= d; ft(m.x, m.y-30, (crit?'💥':'')+d, crit ? '#ffd24a' : '#fff');
+  if (!inTown(P)) m.agg = 1;
+  if (m.hp <= 0) kill(m);
+}
+function attack(m){
+  P.atkT = Math.max(0.35, 0.8 - P.s[1]*0.004);
+  const crit = Math.random() < 0.1, d = Math.round(dmg()*(crit?1.8:1));
+  if (CLS[P.cls].r > 100) fx.push({k:'l', x:P.x, y:P.y, x2:m.x, y2:m.y, t:0.12, col:CLS[P.cls].col});
+  hurt(m, d, crit);
+}
+function skill(){
+  if (!P || P.skT > 0) return;
+  if (P.mp < 16) return say('Mana insuficiente');
+  const c = CLS[P.cls], war = P.cls === 'guerreiro'; let cx, cy;
+  if (war){ cx = P.x; cy = P.y; }
+  else {
+    if (!target || target.dead || dist(P, target) > c.r + 20) return say('Selecione um alvo ao alcance');
+    cx = target.x; cy = target.y;
+  }
+  P.mp -= 16; P.skT = 1.2; const rr = war ? 105 : 95;
+  fx.push({k:'r', x:cx, y:cy, r:rr, t:0.45, col:c.col});
+  for (const m of mons) if (!m.dead && Math.hypot(m.x-cx, m.y-cy) < rr) hurt(m, Math.round(dmg()*2.3), false);
+}
+function pot(k){
+  if (!P) return;
+  if (k === 'h'){ if (P.hpp > 0 && P.hp < maxHp()){ P.hpp--; P.hp = Math.min(maxHp(), P.hp + 80 + P.lv*10); ft(P.x, P.y-40, '+HP', '#7be07b'); } }
+  else { if (P.mpp > 0 && P.mp < maxMp()){ P.mpp--; P.mp = Math.min(maxMp(), P.mp + 40 + P.lv*5); ft(P.x, P.y-40, '+MP', '#7bb4ff'); } }
+}
+function die(){
+  P.hp = Math.round(maxHp()*0.5); P.mp = maxMp(); P.x = C; P.y = C+70; P.gold = Math.floor(P.gold*0.9);
+  target = null; dest = null; for (const m of mons) m.agg = 0;
+  say('☠️ Você caiu e voltou à cidade (perdeu 10% do ouro).');
+}
+
+/* ---------- painéis ---------- */
+function panel(n){
+  const p = $('pn');
+  if (!p.hidden && p.dataset.n === n){ p.hidden = true; return; }
+  p.dataset.n = n; p.hidden = false; renderPanel();
+}
+function renderPanel(){
+  const p = $('pn'), n = p.dataset.n; if (p.hidden || !P) return;
+  const c = CLS[P.cls]; let h = '<div class="card">';
+  if (n === 'char'){
+    h += '<h2>'+c.e+' '+c.n+' — Nível '+P.lv+'</h2>';
+    h += '<div class="row"><span>Pontos livres</span><b>'+P.pts+'</b></div>';
+    ST.forEach((s,i) => { h += '<div class="row"><span>'+s+': <b>'+P.s[i]+'</b></span><button '+(P.pts>0?'':'disabled')+' onclick="addS('+i+')">+1</button></div>'; });
+    h += '<div class="row"><span>Dano médio</span><b>'+Math.round(P.s[c.main]*0.6 + P.lv*1.5 + P.wpn)+'</b></div>';
+    h += '<div class="row"><span>Defesa</span><b>'+def().toFixed(1)+'</b></div>';
+    h += '<div class="row"><span>Arma</span><span>'+P.wn+'</span></div>';
+    h += '<div class="row"><span>Armadura</span><span>'+P.an+'</span></div>';
+    h += '<div class="row"><span>Ouro</span><b>'+P.gold+'</b></div>';
+    h += '<p class="muted">Dica: Força/Agilidade/Energia aumentam o dano conforme a classe. Vitalidade aumenta a vida.</p>';
+    h += '<div class="row" style="border:0"><button onclick="reset()">Novo personagem</button><button onclick="panel(\'char\')">Fechar</button></div>';
+  } else {
+    h += '<h2>🏪 Loja</h2>';
+    if (!inTown(P)) h += '<p>Volte para a cidade (círculo claro no centro do mapa) para comprar.</p>';
+    else {
+      h += '<div class="row"><span>❤️ Poção de vida ('+P.hpp+')</span><button '+(P.gold>=25?'':'disabled')+' onclick="buy(\'h\')">25 ouro</button></div>';
+      h += '<div class="row"><span>💙 Poção de mana ('+P.mpp+')</span><button '+(P.gold>=25?'':'disabled')+' onclick="buy(\'m\')">25 ouro</button></div>';
+      h += '<div class="row"><span>Seu ouro</span><b>'+P.gold+'</b></div>';
+    }
+    h += '<div class="row" style="border:0"><span></span><button onclick="panel(\'shop\')">Fechar</button></div>';
+  }
+  p.innerHTML = h + '</div>';
+}
+function addS(i){ if (P.pts > 0){ P.pts--; P.s[i]++; renderPanel(); } }
+function buy(k){ if (P.gold >= 25 && inTown(P)){ P.gold -= 25; if (k==='h') P.hpp++; else P.mpp++; renderPanel(); } }
+function reset(){ if (confirm('Apagar este personagem e começar outro?')){ try { localStorage.removeItem(SAVE); } catch(e){} $('pn').hidden = true; P = null; $('start').hidden = false; } }
+
+/* ---------- entrada ---------- */
+let down = false;
+const wpos = e => ({x:e.clientX + P.x - W/2, y:e.clientY + P.y - H/2});
+cv.addEventListener('pointerdown', e => {
+  if (!P) return; down = true; const w = wpos(e); let best = null, bd = 42;
+  for (const m of mons) if (!m.dead){ const d = Math.hypot(m.x-w.x, m.y-w.y); if (d < bd){ bd = d; best = m; } }
+  if (best){ target = best; dest = null; } else { target = null; dest = w; }
+});
+cv.addEventListener('pointermove', e => { if (down && P && !target) dest = wpos(e); });
+addEventListener('pointerup', () => down = false);
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(); keys[k] = true;
+  if (k === '1') skill(); if (k === '2') pot('h'); if (k === '3') pot('m');
+  if (k === 'c') panel('char'); if (k === 'l') panel('shop');
+});
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+/* ---------- lógica ---------- */
+function go(x, y, s){ const d = Math.hypot(x-P.x, y-P.y); if (d <= s + 1) { P.x = x; P.y = y; return true; } P.x += (x-P.x)/d*s; P.y += (y-P.y)/d*s; return false; }
+function step(dt){
+  P.atkT -= dt; P.skT -= dt;
+  let vx = 0, vy = 0;
+  if (keys.arrowleft || keys.a) vx--; if (keys.arrowright || keys.d) vx++;
+  if (keys.arrowup || keys.w) vy--; if (keys.arrowdown || keys.s) vy++;
+  const sp = spd();
+  if (vx || vy){ const l = Math.hypot(vx, vy); P.x += vx/l*sp*dt; P.y += vy/l*sp*dt; dest = null; target = null; }
+  else if (target){
+    if (target.dead) target = null;
+    else if (dist(P, target) > CLS[P.cls].r - 6) go(target.x, target.y, sp*dt);
+    else if (P.atkT <= 0) attack(target);
+  } else if (dest){ if (go(dest.x, dest.y, sp*dt)) dest = null; }
+  const dc = Math.hypot(P.x-C, P.y-C); if (dc > RAD){ P.x = C + (P.x-C)/dc*RAD; P.y = C + (P.y-C)/dc*RAD; }
+
+  const town = inTown(P);
+  P.hp = Math.min(maxHp(), P.hp + maxHp()*(town ? 0.05 : 0.004)*dt);
+  P.mp = Math.min(maxMp(), P.mp + maxMp()*(town ? 0.05 : 0.01)*dt);
+
+  for (const m of mons){
+    if (m.dead > 0){ m.dead -= dt; if (m.dead <= 0){ m.dead = 0; m.x = m.hx; m.y = m.hy; m.hp = m.max; m.agg = 0; } continue; }
+    m.cd -= dt; const b = MON[m.t], d = dist(m, P);
+    if (town) m.agg = 0; else if (d < 170) m.agg = 1;
+    const dh = Math.hypot(m.x-m.hx, m.y-m.hy);
+    if (m.agg){
+      if (dh > 520) m.agg = 0;
+      else if (d > 32){ const s = (60 + m.t*10)*dt; m.x += (P.x-m.x)/d*s; m.y += (P.y-m.y)/d*s; }
+      else if (m.cd <= 0){ m.cd = 1.1; const dm = Math.max(1, Math.round(b.atk*(0.8 + Math.random()*0.4) - def())); P.hp -= dm; ft(P.x, P.y-30, '-'+dm, '#ff6b6b'); if (P.hp <= 0) die(); }
+    } else if (dh > 6){ const s = 80*dt; m.x += (m.hx-m.x)/dh*s; m.y += (m.hy-m.y)/dh*s; m.hp = Math.min(m.max, m.hp + m.max*0.2*dt); }
+  }
+  for (const f of fx) f.t -= dt; fx = fx.filter(f => f.t > 0);
+}
+
+/* ---------- desenho ---------- */
+function txt(e, x, y, sz){ ctx.font = sz+'px serif'; ctx.fillText(e, x, y); }
+function draw(){
+  const ox = P.x - W/2, oy = P.y - H/2;
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.fillStyle = '#0d0b09'; ctx.fillRect(0,0,W,H);
+  ctx.translate(-ox, -oy); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let t = 4; t >= 0; t--){ ctx.fillStyle = ZONE[t]; ctx.beginPath(); ctx.arc(C, C, t === 4 ? RAD+20 : TOWN + 290*(t+1), 0, 6.283); ctx.fill(); }
+  ctx.strokeStyle = '#ffffff08'; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = Math.floor(ox/120)*120; x < ox+W; x += 120){ ctx.moveTo(x, oy); ctx.lineTo(x, oy+H); }
+  for (let y = Math.floor(oy/120)*120; y < oy+H; y += 120){ ctx.moveTo(ox, y); ctx.lineTo(ox+W, y); }
+  ctx.stroke();
+  ctx.fillStyle = '#7a6845'; ctx.beginPath(); ctx.arc(C, C, TOWN, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = '#e0ad4a88'; ctx.lineWidth = 3; ctx.stroke();
+  txt('🏰', C, C-70, 66); txt('🏪', C+95, C-5, 42); txt('⛲', C-90, C+10, 40);
+  ctx.font = '12px Georgia'; ctx.fillStyle = '#f1e6cf'; ctx.fillText('Cidade segura', C, C+TOWN-18);
+  for (const t of trees) if (t.x > ox-50 && t.x < ox+W+50 && t.y > oy-50 && t.y < oy+H+50) txt('🌲', t.x, t.y, t.z);
+
+  if (target && !target.dead){ ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(target.x, target.y+14, 22, 9, 0, 0, 6.283); ctx.stroke(); }
+  const list = mons.filter(m => !m.dead); list.push(P); list.sort((a,b) => a.y-b.y);
+  for (const o of list){
+    if (o === P){
+      ctx.fillStyle = '#0005'; ctx.beginPath(); ctx.ellipse(P.x, P.y+16, 16, 6, 0, 0, 6.283); ctx.fill();
+      txt(CLS[P.cls].e, P.x, P.y, 36);
+    } else {
+      const b = MON[o.t], sz = 30 + o.t*5;
+      ctx.fillStyle = '#0005'; ctx.beginPath(); ctx.ellipse(o.x, o.y+sz/2-2, sz/2.4, 6, 0, 0, 6.283); ctx.fill();
+      txt(b.e, o.x, o.y, sz);
+      if (o.hp < o.max || target === o){
+        ctx.fillStyle = '#000a'; ctx.fillRect(o.x-22, o.y-sz/2-12, 44, 6);
+        ctx.fillStyle = '#d33'; ctx.fillRect(o.x-22, o.y-sz/2-12, 44*o.hp/o.max, 6);
+        ctx.font = '11px Georgia'; ctx.fillStyle = '#f1e6cf'; ctx.fillText(b.n, o.x, o.y-sz/2-20);
+      }
+    }
+  }
+  for (const f of fx){
+    if (f.k === 't'){ ctx.globalAlpha = Math.min(1, f.t*2); ctx.font = 'bold 15px Georgia'; ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y - (0.9-f.t)*40); ctx.globalAlpha = 1; }
+    else if (f.k === 'r'){ ctx.globalAlpha = Math.max(0, f.t*2); ctx.strokeStyle = f.col; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(f.x, f.y, f.r*(1 - f.t*0.8), 0, 6.283); ctx.stroke(); ctx.globalAlpha = 1; }
+    else { ctx.strokeStyle = f.col; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke(); }
+  }
+}
+function hud(){
+  $('nm').textContent = CLS[P.cls].n + ' · Nível ' + P.lv + ' · ' + P.gold + ' ouro' + (P.pts ? ' · ⭐' + P.pts : '');
+  $('hb').firstChild.style.width = Math.max(0, P.hp/maxHp()*100) + '%';
+  $('mb').firstChild.style.width = P.mp/maxMp()*100 + '%';
+  $('xb').firstChild.style.width = P.xp/need()*100 + '%';
+  $('ph').textContent = '2 · ' + P.hpp; $('pm').textContent = '3 · ' + P.mpp;
+}
+
+let last = performance.now();
+function loop(now){
+  const dt = Math.min(0.05, (now - last)/1000); last = now;
+  if (P){ step(dt); draw(); hud(); }
+  requestAnimationFrame(loop);
+}
+spawnAll();
+if (!load()) $('start').hidden = false;
+setInterval(save, 5000); addEventListener('beforeunload', save);
+setInterval(() => { if (!$('pn').hidden) renderPanel(); }, 1000);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
